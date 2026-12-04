@@ -340,11 +340,24 @@ and root, not clang/libbpf/Go:
 curl -fsSL https://raw.githubusercontent.com/Im-Abhi/ebpf-network-controls/master/ebpf-firewall/packaging/install.sh | sudo bash -s -- --iface eth0
 ```
 
-Or download `ebpf-firewall-<tag>-linux-<amd64|arm64>.tar.gz` from
-[Releases](https://github.com/Im-Abhi/ebpf-network-controls/releases) and
-follow [`ebpf-firewall/packaging/INSTALL.md`](ebpf-firewall/packaging/INSTALL.md)
-(manual install + systemd service). Requirements: a BTF-enabled kernel
-(≥ 5.15 for XDP ingress, ≥ 6.6 for TCX egress) and root privileges. See
+Or grab a release tarball with `curl` and run the bundled installer:
+
+```bash
+TAG=v0.5.1-test    # any release tag; prereleases (-test/-rc) live in /releases
+curl -fLO "https://github.com/Im-Abhi/ebpf-network-controls/releases/download/${TAG}/ebpf-firewall-${TAG}-linux-amd64.tar.gz"
+tar xzf "ebpf-firewall-${TAG}-linux-amd64.tar.gz"
+cd "ebpf-firewall-${TAG}-linux-amd64"
+
+sudo ./install.sh --iface wlp0s20f3                              # firewall + firewallctl
+sudo ./install.sh --iface wlp0s20f3 --url-blocklist hosts.txt    # + URL/domain blocking
+# --url-blocklist also accepts an http(s) URL and fetches it for you
+```
+
+Arm64 machines: replace `amd64` with `arm64` in the URL. Requirements: a
+BTF-enabled kernel (≥ 5.15 for XDP ingress; ≥ 5.17 + cgroup v2 for the egress
+URL blocklist) and root privileges. See
+[`ebpf-firewall/packaging/INSTALL.md`](ebpf-firewall/packaging/INSTALL.md)
+(all installer flags, systemd service) and
 [`ebpf-firewall/packaging/PACKAGING.md`](ebpf-firewall/packaging/PACKAGING.md)
 for how releases are built.
 
