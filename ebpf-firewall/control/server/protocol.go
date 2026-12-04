@@ -69,7 +69,11 @@ type ConntrackEntry struct {
 	AgeSeconds float64 `json:"age_seconds"`
 }
 
-// Stats holds aggregated global packet and byte counters.
+// Stats holds aggregated global packet and byte counters. DomainDrops and
+// QuicDrops carry the URL-filtering counters (COUNTER_EGRESS_DOMAIN_DROP /
+// COUNTER_EGRESS_QUIC_DROP): TCP streams dropped on a blocklisted domain and
+// UDP/443 datagrams dropped by the QUIC fence. Only the egress stats carry
+// them — on ingress stats they are zero and omitted from JSON.
 type Stats struct {
 	TotalPackets uint64 `json:"total_packets"`
 	TotalBytes   uint64 `json:"total_bytes"`
@@ -77,6 +81,8 @@ type Stats struct {
 	DropBytes    uint64 `json:"drop_bytes"`
 	PassPackets  uint64 `json:"pass_packets"`
 	PassBytes    uint64 `json:"pass_bytes"`
+	DomainDrops  uint64 `json:"domain_drops,omitempty"`
+	QuicDrops    uint64 `json:"quic_drops,omitempty"`
 }
 
 // Response is the JSON reply sent back to the client. BlockedRules/PortRules

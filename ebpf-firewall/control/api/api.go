@@ -9,7 +9,9 @@
 //
 //	GET /health    -> {"ok":true}
 //	GET /status    -> interface, attach mode, default policy, rule counts
-//	GET /stats     -> total/drop/pass packet+byte counters
+//	GET /stats     -> total/drop/pass packet+byte counters (egress stats
+//	   additionally carry the URL-filtering counters: domain_drops,
+//	   quic_drops)
 //	GET /rules     -> IP/CIDR rules and protocol/port rules
 //	GET /conntrack -> {"flows":[...]} tracked TCP flows
 //

@@ -474,3 +474,48 @@ func TestEgressDatapath_DomainBlock_V4_Drops(t *testing.T) {
 	pkt = append(pkt, tlsClientHello("bad.example.com")...)
 	mustEgressVerdict(t, fw, pkt, testTC_SHOT)
 }
+
+// The URL-filtering counters must surface through EgressStats (indices 6-7 of
+// the counters map): one domain-blocklist drop and one QUIC-fence drop on top
+// of the plain egress total/drop/pass — and the ingress stats must never
+// carry them.
+func TestEgressDatapath_URLFilteringCounters(t *testing.T) {
+	fw := loadTestFirewall(t)
+	if err := fw.BlockDomain("bad.example.com"); err != nil {
+		t.Fatalf("BlockDomain: %v", err)
+	}
+
+	before, err := fw.EgressStats()
+	if err != nil {
+		t.Fatalf("EgressStats: %v", err)
+	}
+
+	// Blocked-domain ClientHello on the v4 TCP path: domain drop +1.
+	pkt := v4PacketFlags(ip("10.0.0.1"), ip("10.0.0.2"), 6, 12345, 443, tcpFlagACK)
+	pkt = append(pkt, tlsClientHello("bad.example.com")...)
+	mustEgressVerdict(t, fw, pkt, testTC_SHOT)
+
+	// QUIC-shaped UDP/443 while the blocklist is loaded (no ALLOW_QUIC flag
+	// on a fresh load): fence drop +1.
+	mustEgressVerdict(t, fw, udpPkt("10.0.0.1", "10.0.0.3", 12345, 443), testTC_SHOT)
+
+	after, err := fw.EgressStats()
+	if err != nil {
+		t.Fatalf("EgressStats: %v", err)
+	}
+	if d := after.DomainDrops - before.DomainDrops; d < 1 {
+		t.Errorf("egress DomainDrops delta = %d, want >= 1", d)
+	}
+	if d := after.QuicDrops - before.QuicDrops; d < 1 {
+		t.Errorf("egress QuicDrops delta = %d, want >= 1", d)
+	}
+
+	// Ingress stats never carry the URL-filtering counters.
+	st, err := fw.Stats()
+	if err != nil {
+		t.Fatalf("Stats: %v", err)
+	}
+	if st.DomainDrops != 0 || st.QuicDrops != 0 {
+		t.Errorf("ingress URL counters = (%d, %d), want (0, 0)", st.DomainDrops, st.QuicDrops)
+	}
+}

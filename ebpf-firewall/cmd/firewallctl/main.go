@@ -384,6 +384,9 @@ func printStats(label string, s *server.Stats) {
 	fmt.Printf("  Total:   %d\n", s.TotalPackets)
 	fmt.Printf("  Passed:  %d\n", s.PassPackets)
 	fmt.Printf("  Dropped: %d\n", s.DropPackets)
+	if s.DomainDrops != 0 || s.QuicDrops != 0 {
+		fmt.Printf("  URL filtering: %d domain drop(s), %d QUIC-fence drop(s)\n", s.DomainDrops, s.QuicDrops)
+	}
 	fmt.Printf("%s bytes:\n", label)
 	fmt.Printf("  Total:   %s\n", formatBytes(s.TotalBytes))
 	fmt.Printf("  Passed:  %s\n", formatBytes(s.PassBytes))
