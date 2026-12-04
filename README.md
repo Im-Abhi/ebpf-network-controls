@@ -18,7 +18,8 @@ What works today (MTP1 core — XDP firewall):
 - **Protocol + destination/src-port rules** (e.g. `block 1.2.3.4 --protocol tcp --dport 22`), verified end-to-end
 - **Priority-aware matching** (`--priority n`) — deterministic winner when rules overlap, including a **stateful TCP conntrack** fast-path (NEW / ESTABLISHED / CLOSED)
 - **Direction-aware rules** — the same rule engine runs on **ingress (XDP)** and **egress (TC/TCX)**, selected per rule with `--dir in|out|both`; egress rules match the remote destination being contacted
-- **Counters / telemetry** — total, drop and pass packet/byte counters (`firewallctl stats`); ingress and egress counters kept separate
+- **Counters / telemetry** — total, drop and pass packet/byte counters (`firewallctl stats`); ingress and egress counters kept separate, plus URL-filtering counters (domain drops, QUIC-fence drops)
+- **URL/domain blocklist** — egress filtering by destination name (TLS SNI + HTTP Host), loaded from a file at startup (`-url-blocklist`) or managed live (`block-domain`); QUIC/HTTP-3 fenced so browsers fall back to TCP; per-direction counters visible in `stats`
 - **CO-RE** (`vmlinux.h`) – portable across kernels without compile-time headers
 - **Go control plane** (`control/`)
 - **Unix socket API** (`control/server/`) for dynamic, runtime rule updates
@@ -121,7 +122,7 @@ point. The same rule engine is additionally compiled as a **TC egress** program
 attached via TCX, giving the firewall a direction-aware policy surface:
 
 ```bash
-sudo ./bin/firewall -i enp3s0 -dir both            # attach XDP ingress + TC egress
+sudo ./bin/firewall -i enp3s0 -dir both            # attach XDP ingress + egress
 sudo ./bin/firewallctl block 6.6.6.6 --dir out     # drop outbound to 6.6.6.6
 sudo ./bin/firewallctl block 1.2.3.4 --protocol tcp --dport 443 --dir out
 sudo ./bin/firewallctl default deny --dir out      # drop all outbound by default
@@ -135,8 +136,10 @@ govern traffic *into* the host; each direction keeps its own IP, port, config
 and counter maps, and per-rule selection is done with `--dir in|out|both` on
 the `firewallctl` commands (`list`, `listports`, `block`, `unblock`, `default`,
 `clear`). Under egress default-deny, a reverse conntrack entry lets established
-replies back through the same way the ingress fast-path does. The TCX hook
-requires **kernel >= 6.6**.
+replies back through the same way the ingress fast-path does. The egress hook
+is a **cgroup/skb** classifier (`BPF_CGROUP_INET_EGRESS`, root cgroup, scoped
+to `-i` via an ifindex gate) — chosen over TC/TCX because it fires for TCP data
+packets on every kernel (see `ebpf-firewall/ARCHITECTURE.md`).
 
 Non-IPv4/unparseable frames (ARP, IPv6, etc.) — and **IPv4 fragments** — take
 only the egress default policy, exactly as on the ingress path, so an IPv4
@@ -148,6 +151,47 @@ free — every packet pays a fixed cost of two array-map reads
 TCP packet additionally reads the ingress default once (`firewall_config`) to
 evaluate the conntrack gate. An attached egress hook therefore adds a small
 constant per-packet cost under allow/allow, never a policy or conntrack lookup.
+
+### URL/domain blocklist (egress URL filtering)
+
+Web destinations can be blocked **by name** rather than by IP. The egress
+datapath extracts the destination name where it appears in cleartext — the TLS
+ClientHello's server_name (SNI, port 443) or the HTTP `Host` header (port 80) —
+and drops any stream whose name is on the blocklist:
+
+```bash
+sudo ./bin/firewall -i wlp0s20f3 -url-blocklist urls.txt   # implies the egress hook
+sudo ./bin/firewallctl block-domain example.com            # subdomains covered (suffix match)
+sudo ./bin/firewallctl list-domains
+sudo ./bin/firewallctl unblock-domain example.com
+```
+
+The file is one entry per line (`#` comments allowed): a bare hostname, a full
+URL (only its host counts), or a bare IPv4 (routed to the egress IP table).
+Subdomain coverage comes from storing names reversed in an LPM trie — blocking
+`example.com` also matches `cdn.example.com`.
+
+Semantics and limits:
+
+- A match is an **unconditional DROP**, ahead of rules, priorities and the
+  default policy.
+- **Only new connections are judged.** A flow already established before the
+  rule existed (or before the daemon attached) is never re-inspected — no
+  ClientHello or GET crosses the hook again for it. Restart browsers/apps
+  after arming a blocklist so their existing connections are re-established
+  and re-judged.
+- **QUIC fence**: while the blocklist is loaded, UDP/443 (HTTP/3) is dropped
+  so browsers fall back to TCP, where the name is visible. `-allow-quic` opts
+  out — HTTP/3 then bypasses URL filtering entirely (the name is encrypted
+  from the first byte).
+- Fails open, never false-drops, on shapes it cannot parse: ECH-encrypted
+  SNI, raw-IP TLS, and (rare at this hook, which sees pre-GSO skbs)
+  ClientHellos split mid-extension fall through to the ordinary rule/default
+  path. A matched flow is additionally fenced against re-segmented
+  retransmissions. URL *path* filtering needs TLS termination (out of scope).
+- Enforcement is observable: `firewallctl stats` shows egress **domain
+  drops** and **QUIC-fence drops**; the same two counters are on
+  `GET /stats` (`domain_drops`, `quic_drops`).
 
 ### Stateful (conntrack)
 
@@ -208,7 +252,7 @@ control plane uses — GET-only, never mutating policy:
 | --- | --- |
 | `GET /health` | `{"ok":true}` |
 | `GET /status` | interface, attach mode, ingress/egress default policies, IP/port rule counts |
-| `GET /stats`  | `{"ingress":{...},"egress":{...}}` total / drop / pass packet+byte counters |
+| `GET /stats`  | `{"ingress":{...},"egress":{...}}` total / drop / pass packet+byte counters; egress adds the URL-filtering counters `domain_drops` / `quic_drops` |
 | `GET /rules`  | `{"blocked_rules":[…], "port_rules":[…], "egress_rules":[…], "egress_port_rules":[…], …}` |
 | `GET /conntrack` | `{"flows":[…]}` live TCP flow table |
 
