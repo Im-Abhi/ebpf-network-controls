@@ -174,6 +174,7 @@ func main() {
 			ips++
 		}
 		log.Printf("url blocklist: %d domain(s) + %d ip rule(s) loaded from %s", domains, ips, urlBlocklist)
+		log.Printf("url blocklist: only NEW connections are inspected — flows established before this rule existed are not re-judged (restart browsers/apps to re-arm)")
 	}
 
 	// The QUIC fence is active by default while the URL blocklist is loaded
